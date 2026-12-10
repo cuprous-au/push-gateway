@@ -1,7 +1,7 @@
 use moka::sync::Cache;
 use nom_openmetrics::Label;
 
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct MetricsKey {
     pub name: String,
     pub labels: Vec<(String, String)>,

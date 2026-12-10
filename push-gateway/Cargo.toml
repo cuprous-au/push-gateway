@@ -23,3 +23,6 @@ serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = { workspace = true, features = ["io-util"] }
 tokio-util = { workspace = true, features = ["io-util"] }
+
+[dev-dependencies]
+tower = { version = "0.5.2", features = ["util"] }
