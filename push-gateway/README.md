@@ -16,6 +16,8 @@ another 1
 EOF
 ```
 
+Pushes must end with the OpenMetrics `# EOF` marker. Incomplete pushes are rejected without updating the cache.
+
 ...then run the program (assuming workspace dir):
 
 ```
