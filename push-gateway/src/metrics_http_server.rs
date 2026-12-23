@@ -15,6 +15,7 @@ use axum::{
 use log::info;
 use std::fmt::Write;
 use tokio_stream::Stream;
+use tower_http::compression::CompressionLayer;
 
 use crate::metrics_cache::FamiliesCache;
 
@@ -63,18 +64,99 @@ async fn metrics_handler(State(state): State<RouteState>) -> impl IntoResponse {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+fn metrics_router(families_cache: FamiliesCache) -> Router {
+    Router::new()
+        .route("/metrics", get(metrics_handler))
+        .route_layer(CompressionLayer::new())
+        .with_state(RouteState { families_cache })
+}
+
 pub(crate) async fn task(
     metrics_http_addr: std::net::SocketAddr,
     families_cache: FamiliesCache,
 ) -> Result<(), io::Error> {
-    let state = RouteState { families_cache };
-    let router = Router::new()
-        .route("/metrics", get(metrics_handler))
-        .with_state(state);
+    let router = metrics_router(families_cache);
     let listener = tokio::net::TcpListener::bind(metrics_http_addr).await?;
 
     info!("Metrics HTTP listening on {}", metrics_http_addr);
     axum::serve(listener, router).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use axum::{
+        body::to_bytes,
+        http::{
+            Request,
+            header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY},
+        },
+    };
+    use flate2::read::GzDecoder;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::metrics_cache::{FamiliesKey, FamiliesValue, MetricsCache, MetricsKey};
+
+    #[tokio::test]
+    async fn negotiates_gzip_for_metrics_scrapes() {
+        let families_cache = FamiliesCache::new(1);
+        let metrics_cache = MetricsCache::new(1);
+        metrics_cache.insert(MetricsKey::with_nom_name_and_labels("sample", &[]), 1.0);
+        metrics_cache.run_pending_tasks();
+        families_cache.insert(
+            FamiliesKey::new("test".into(), vec![]),
+            FamiliesValue {
+                descriptors: "# TYPE sample gauge\n".into(),
+                metrics_cache,
+            },
+        );
+        families_cache.run_pending_tasks();
+        let router = metrics_router(families_cache);
+
+        for (accept_encoding, gzip) in [
+            (Some("gzip"), true),
+            (None, false),
+            (Some("gzip;q=0"), false),
+        ] {
+            let mut request = Request::get("/metrics");
+            if let Some(value) = accept_encoding {
+                request = request.header(ACCEPT_ENCODING, value);
+            }
+            let response = router
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()[CONTENT_TYPE],
+                "application/openmetrics-text; version=1.0.0; charset=utf-8"
+            );
+            assert_eq!(response.headers()[VARY], "accept-encoding");
+            assert_eq!(
+                response
+                    .headers()
+                    .get(CONTENT_ENCODING)
+                    .map(|v| v.to_str().unwrap()),
+                gzip.then_some("gzip"),
+            );
+
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            let expected = "# TYPE sample gauge\nsample{job=\"test\"} 1\n# EOF\n";
+            if gzip {
+                let mut decoded = String::new();
+                GzDecoder::new(body.as_ref())
+                    .read_to_string(&mut decoded)
+                    .unwrap();
+                assert_eq!(decoded, expected);
+            } else {
+                assert_eq!(body.as_ref(), expected.as_bytes());
+            }
+        }
+    }
 }
