@@ -23,6 +23,8 @@ serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = { workspace = true, features = ["io-util"] }
 tokio-util = { workspace = true, features = ["io-util"] }
+tower-http = { workspace = true, features = ["compression-gzip"] }
 
 [dev-dependencies]
+flate2 = "1.1"
 tower = { version = "0.5.2", features = ["util"] }

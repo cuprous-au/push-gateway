@@ -35,10 +35,11 @@ curl \
   http://localhost/metrics/job/1
 ```
 
-As a final step, you can observe the metrics that have been added:
+As a final step, you can observe the metrics that have been added. The scrape endpoint serves gzip when the client accepts it and otherwise returns uncompressed OpenMetrics.
 
 ```
 curl \
   -v \
+  --compressed \
   http://localhost:9091/metrics
 ```
